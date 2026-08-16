@@ -172,34 +172,7 @@ export function VibeStudyEntryModal({ isOpen, onClose, deck }: VibeStudyEntryMod
                 </div>
               </button>
 
-              <button
-                onClick={handleStudyWeak}
-                className={cn(
-                  "w-full flex items-center gap-4 p-4 rounded-2xl border transition-all text-left group",
-                  weakCardIds.length > 0 
-                    ? "bg-orange-50 hover:bg-orange-100 dark:bg-orange-500/10 dark:hover:bg-orange-500/20 border-orange-200 dark:border-orange-500/20 cursor-pointer active:scale-[0.98]"
-                    : "bg-zinc-50 dark:bg-zinc-900/50 border-zinc-100 dark:border-zinc-800/50 opacity-60 cursor-not-allowed"
-                )}
-                disabled={weakCardIds.length === 0}
-              >
-                <div className={cn(
-                  "p-3 rounded-xl transition-all",
-                  weakCardIds.length > 0
-                    ? "bg-orange-500/20 text-orange-600 dark:text-orange-400 group-hover:scale-110 group-hover:bg-orange-500 group-hover:text-white"
-                    : "bg-zinc-200 dark:bg-zinc-800 text-zinc-400"
-                )}>
-                  <Target className="w-6 h-6" />
-                </div>
-                <div className="flex flex-col">
-                  <span className={cn(
-                    "text-base font-bold",
-                    weakCardIds.length > 0 ? "text-zinc-900 dark:text-orange-50" : "text-zinc-500 dark:text-zinc-500"
-                  )}>Học riêng Thẻ X</span>
-                  <span className="text-sm text-zinc-500 dark:text-zinc-400">
-                    {weakCardIds.length > 0 ? `Tập trung ôn tập ${weakCardIds.length} thẻ khó` : "Chưa có thẻ X nào để học"}
-                  </span>
-                </div>
-              </button>
+{/* Removed Học riêng Thẻ X button */}
 
               <div className="border-t border-zinc-100 dark:border-zinc-800/60 pt-4 mt-2">
                 <div className="text-xs font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mb-3 px-1">Snapshots Thẻ X</div>

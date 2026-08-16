@@ -118,9 +118,15 @@ export const DeckOptionsMenu = ({
       }
     }
     
+    const cleanCards = cardsToDownload.map((c: any) => ({
+      front: c.front || "",
+      back: c.back || ""
+    }));
+
     const exportData = {
-      ...deck,
-      cards: cardsToDownload
+      title: deck.title || "",
+      subject: deck.subject || "",
+      cards: cleanCards
     };
     
     const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(exportData, null, 2));

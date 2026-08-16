@@ -1,6 +1,6 @@
 import { get, set, keys } from "idb-keyval";
 import { db } from "./firebase";
-import { collection, getDocs } from "firebase/firestore";
+import { collection, getDocs, query, where } from "firebase/firestore";
 
 // Mock hooks for testing
 let _mockGet: typeof get | null = null;
@@ -223,8 +223,14 @@ class CardStateManagerClass {
     // We only try to read if navigator.onLine is true or we are in a test environment
     if (typeof navigator !== 'undefined' && navigator.onLine !== false) {
       try {
+        const lastSyncKey = `vibe_fs_last_sync_${userId}`;
+        const lastSync = (await idbGet<number>(lastSyncKey)) || 0;
+        
         const colRef = collection(db, `users/${userId}/cardsState`);
-        const snapshot = await fsGetDocs(colRef);
+        const q = lastSync > 0 ? query(colRef, where("updatedAt", ">", lastSync)) : colRef;
+        
+        const snapshot = await fsGetDocs(q);
+        
         snapshot.forEach((docSnap: any) => {
           const cloudData = docSnap.data();
           const cardId = docSnap.id;
@@ -243,6 +249,9 @@ class CardStateManagerClass {
             }, ts);
           }
         });
+        
+        // Update sync timestamp (minus 5s to prevent edge case missed updates)
+        await idbSet(lastSyncKey, Date.now() - 5000);
       } catch(e) {}
     }
 

@@ -1,6 +1,7 @@
 import CerebrasUsageChart from './CerebrasUsageChart';
 import { VibeSyncEngine } from "./sync/VibeSyncEngine";
 import { useLiveVibeDecks } from "./sync/useLiveVibeDecks";
+import { CardStateManager } from "../lib/CardStateManager";
 import React, {
   useState,
   useEffect,
@@ -703,15 +704,16 @@ export default function VibeStudentDashboard() {
     if (!user?.id) return;
     let isMounted = true;
 
-    // Fetch card states ONCE per load to save massive read counts instead of listening via onSnapshot
+    // Load card states efficiently via CardStateManager (caches in IDB, uses delta sync)
     const fetchCardStates = async () => {
       try {
-        const { getDocs, collection } = await import("firebase/firestore");
-        const querySnapshot = await getDocs(collection(db, "users", user.id, "cardsState"));
-        const states: any[] = [];
-        querySnapshot.forEach((docSnap) => {
-          states.push({ id: docSnap.id, ...docSnap.data() });
-        });
+        await CardStateManager.hydrateStates(user.id);
+        const states = CardStateManager.getAllStates(user.id).map(s => ({
+            id: s.cardId,
+            mastery: s.mastery,
+            isWeakCard: s.isHard,
+            nextReviewDate: s.nextReviewDate
+        }));
         if (isMounted) {
           setPersonalCardStates(states);
         }

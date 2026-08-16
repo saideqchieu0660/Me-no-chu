@@ -7,6 +7,7 @@ import React, {
 } from "react";
 import { useParams, Link, useNavigate, useLocation } from "react-router-dom";
 import { store, Flashcard, Deck } from "../lib/store";
+import { CardStateManager } from "../lib/CardStateManager";
 import localforage from "localforage";
 import {
   getOfflineDeck,
@@ -562,12 +563,14 @@ export default function VibeStudyRoom() {
     unsubAuthStates = import("firebase/auth").then(({ onAuthStateChanged }) => {
       return onAuthStateChanged(auth, async () => {
         try {
-          const { getDocs, collection } = await import("firebase/firestore");
-          const querySnapshot = await getDocs(collection(db, "users", user.id, "cardsState"));
-          const states: any[] = [];
-          querySnapshot.forEach((docSnap) => {
-            states.push({ id: docSnap.id, ...docSnap.data() });
-          });
+          await CardStateManager.hydrateStates(user.id);
+          const states = CardStateManager.getAllStates(user.id).map(s => ({
+            id: s.cardId,
+            mastery: s.mastery,
+            isWeakCard: s.isHard,
+            nextReviewDate: s.nextReviewDate
+          }));
+          
           if (isMounted) {
             setPersonalCardStates(states);
           }
@@ -1194,14 +1197,13 @@ export default function VibeStudyRoom() {
 
   const startReviewXCards = () => {
     if (!deck) return;
-    const weakCards = (deck.cards || []).filter((c: any) => c.isHard);
+    const weakCards = (deck.cards || []).filter((c: any) => weakCardIds.includes(c.id));
 
     if (weakCards.length === 0) {
       toast("Tuyệt vời! Bạn không còn thẻ nào bị đánh dấu X trong bộ này.");
       return;
     }
 
-    setWeakCardIds(weakCards.map((c: any) => c.id));
     setStudyQueue(weakCards);
     setStudyMode("weak");
     setCurrentIndex(0);
@@ -2616,13 +2618,6 @@ export default function VibeStudyRoom() {
 
               {/* Actions list */}
               <div className="flex flex-col gap-3">
-                <button
-                  onClick={startReviewAll}
-                  className="w-full px-5 py-3.5 rounded-xl bg-zinc-300/60 dark:bg-zinc-800/80 font-bold hover:bg-black/20 dark:hover:bg-white/10 transition flex items-center justify-center gap-2 text-sm border border-zinc-400/20 dark:border-zinc-700/40"
-                >
-                  <RefreshCcw className="w-4 h-4 text-orange-500" />
-                  Ôn tập lại từ đầu (Review All)
-                </button>
                 {!deck?.id.startsWith("remind-later-") && (
                   <button
                     onClick={weakCardIds.length > 0 ? startReviewXCards : undefined}
@@ -2637,6 +2632,13 @@ export default function VibeStudyRoom() {
                     Ôn tập thẻ X ({weakCardIds.length})
                   </button>
                 )}
+                <button
+                  onClick={startReviewAll}
+                  className="w-full px-5 py-3.5 rounded-xl bg-zinc-300/60 dark:bg-zinc-800/80 font-bold hover:bg-black/20 dark:hover:bg-white/10 transition flex items-center justify-center gap-2 text-sm border border-zinc-400/20 dark:border-zinc-700/40"
+                >
+                  <RefreshCcw className="w-4 h-4 text-orange-500" />
+                  Ôn tập lại từ đầu (Review All)
+                </button>
                 <button
                   onClick={handleBack}
                   className="w-full px-5 py-3.5 rounded-xl bg-orange-500 text-black font-bold hover:bg-orange-600 transition shadow-lg flex items-center justify-center gap-2 text-sm border-none cursor-pointer"
@@ -2947,7 +2949,6 @@ export default function VibeStudyRoom() {
         correctCount={sessionCorrectCount}
         incorrectCount={sessionHistory.filter((item) => item.status === "incorrect").length}
         weakCardsCount={weakCardIds.length}
-        onReviewWeakCards={startReviewXCards}
         onAddToClass={() => setIsClassModalOpen(true)}
         onEditDeckMetadata={canEditDeck ? () => setIsEditDeckModalOpen(true) : undefined}
         isSoundEnabled={isSoundEnabled}
