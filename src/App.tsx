@@ -77,8 +77,10 @@ import { ForceRefreshButton } from "./components/ForceRefreshButton";
 import { ShortcutsHelpModal } from "./components/ShortcutsHelpModal";
 import { ConfirmModal } from "./components/ConfirmModal";
 import Agent3Widget from "./components/Agent3Widget";
-import { Keyboard, Timer } from "lucide-react";
+import { Keyboard, Timer, CloudUpload } from "lucide-react";
 import { DeepWorkTimer } from "./components/DeepWorkTimer";
+import { VibeProgressSyncManager } from "./vibe-sandbox/sync/VibeProgressSyncManager";
+import { toast } from "sonner";
 
 export function cn(...classes: (string | undefined | null | false)[]) {
   return classes.filter(Boolean).join(" ");
@@ -132,11 +134,35 @@ function Layout({ children }: { children: React.ReactNode }) {
   const [cerebrasKeyInput, setCerebrasKeyInput] = useState(localStorage.getItem("henosis_cerebras_key") || "");
   const hasCerebrasKey = !!localStorage.getItem("henosis_cerebras_key");
 
-  const handleSaveCerebrasKey = () => {
+  const handleSaveCerebrasKey = async () => {
     if (cerebrasKeyInput.trim()) {
-      localStorage.setItem("henosis_cerebras_key", cerebrasKeyInput.trim());
-      toast("Đã lưu Cerebras API Key thành công!");
-      setCerebrasKeyInput(cerebrasKeyInput.trim());
+      const keyStr = cerebrasKeyInput.trim();
+      localStorage.setItem("henosis_cerebras_key", keyStr);
+      toast("Đã lưu Cerebras API Key trên máy thành công!");
+      setCerebrasKeyInput(keyStr);
+      
+      const currentUserObj = store.getCurrentUser();
+      if (currentUserObj) {
+        try {
+          const auth = (await import("./lib/firebase")).auth;
+          const token = await auth.currentUser?.getIdToken();
+          if (token) {
+            const res = await fetch("/api/user/keys/cerebras/save", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "Authorization": `Bearer ${token}`
+              },
+              body: JSON.stringify({ key: keyStr })
+            });
+            if (res.ok) {
+              toast.success("Đã đồng bộ Key lên Đám Mây an toàn ☁️");
+            }
+          }
+        } catch (e) {
+          console.warn("Failed to sync BYOK key to cloud", e);
+        }
+      }
     }
   };
 
@@ -145,6 +171,36 @@ function Layout({ children }: { children: React.ReactNode }) {
     setCerebrasKeyInput("");
     toast("Đã xóa Cerebras API Key!");
   };
+
+  // Auto-fetch BYOK key from cloud if not present locally
+  useEffect(() => {
+    if (!user) return;
+    const fetchCloudKey = async () => {
+      try {
+        const localKey = localStorage.getItem("henosis_cerebras_key");
+        if (localKey) return; // Prioritize local if it exists
+
+        const auth = (await import("./lib/firebase")).auth;
+        const token = await auth.currentUser?.getIdToken();
+        if (!token) return;
+
+        const res = await fetch("/api/user/keys/cerebras", {
+          headers: {
+            "Authorization": `Bearer ${token}`
+          }
+        });
+        const data = await res.json();
+        if (data.success && data.hasKey && data.key) {
+          localStorage.setItem("henosis_cerebras_key", data.key);
+          setCerebrasKeyInput(data.key);
+          toast.success("Đã khôi phục API Key từ Đám Mây ☁️");
+        }
+      } catch (e) {
+        console.warn("Failed to fetch cloud BYOK key", e);
+      }
+    };
+    fetchCloudKey();
+  }, [user]);
   const [isVerifyingAdmin, setIsVerifyingAdmin] = useState(false);
   const [adminVerifyResult, setAdminVerifyResult] = useState<{
     success?: boolean;
@@ -1377,6 +1433,26 @@ function Layout({ children }: { children: React.ReactNode }) {
                     })()}
                   </div>
                   <button
+                    onClick={() => {
+                      toast.promise(VibeProgressSyncManager.syncAllSmart(user?.id || "guest", (msg) => toast.loading(msg, { id: "sync-progress" })), {
+                        loading: "Đang kiểm tra đồng bộ...",
+                        success: (res) => {
+                          toast.dismiss("sync-progress");
+                          return `Đồng bộ hoàn tất: Kéo ${res.pulled} bộ, Đẩy ${res.pushed} bộ.`;
+                        },
+                        error: (e) => {
+                          toast.dismiss("sync-progress");
+                          return "Lỗi đồng bộ: " + e.message;
+                        }
+                      });
+                    }}
+                    className="p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 transition text-zinc-700 dark:text-zinc-300"
+                    title="Đồng bộ tiến trình (Smart Sync)"
+                    aria-label="Đồng bộ tiến trình"
+                  >
+                    <RefreshCw className="w-5 h-5" />
+                  </button>
+                  <button
                     onClick={() => setShowSettingsModal(true)}
                     className="p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 transition text-zinc-700 dark:text-zinc-300"
                     title="Cài đặt"
@@ -1797,114 +1873,177 @@ function Layout({ children }: { children: React.ReactNode }) {
                       </button>
                     </div>
 
-                    <div className="flex items-center justify-between p-4 rounded-xl border border-zinc-200 dark:border-zinc-808 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition border border-zinc-200 dark:border-zinc-800">
-                      <div className="flex items-center gap-3">
-                        <Timer
-                          className={`w-5 h-5 ${isDeepWorkMode ? "text-orange-500" : "text-zinc-400"}`}
-                        />
-                        <span className="font-medium text-sm">
-                          Chế độ Deep Work
-                        </span>
-                      </div>
-                      <button
-                        onClick={toggleDeepWork}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold shadow-xs transition cursor-pointer ${isDeepWorkMode ? "bg-orange-500/20 text-orange-600 dark:text-orange-400" : "bg-zinc-200 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-300"}`}
-                      >
-                        {isDeepWorkMode ? "Đang Bật" : "Bật"}
-                      </button>
-                    </div>
+                    {/* LEGACY FEATURES - HIDDEN BY USER REQUEST */}
+                    {false && (
+                      <>
+                        <div className="flex items-center justify-between p-4 rounded-xl border border-zinc-200 dark:border-zinc-808 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition border border-zinc-200 dark:border-zinc-800">
+                          <div className="flex items-center gap-3">
+                            <Timer
+                              className={`w-5 h-5 ${isDeepWorkMode ? "text-orange-500" : "text-zinc-400"}`}
+                            />
+                            <span className="font-medium text-sm">
+                              Chế độ Deep Work
+                            </span>
+                          </div>
+                          <button
+                            onClick={toggleDeepWork}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold shadow-xs transition cursor-pointer ${isDeepWorkMode ? "bg-orange-500/20 text-orange-600 dark:text-orange-400" : "bg-zinc-200 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-300"}`}
+                          >
+                            {isDeepWorkMode ? "Đang Bật" : "Bật"}
+                          </button>
+                        </div>
 
-                    <div className="flex items-center justify-between p-4 rounded-xl border border-zinc-200 dark:border-zinc-808 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition border border-zinc-200 dark:border-zinc-800">
-                      <div className="flex items-center gap-3">
-                        <Keyboard className="w-5 h-5 text-orange-500" />
-                        <span className="font-medium text-sm">
-                          Phím Tắt & Cẩm Nang
-                        </span>
-                      </div>
-                      <button
-                        onClick={() => {
-                          setShowSettingsModal(false);
-                          setShowShortcutsModal(true);
-                        }}
-                        className="px-3 py-1.5 rounded-lg bg-orange-500 text-zinc-950 text-xs font-black shadow-xs hover:bg-orange-600 transition cursor-pointer"
-                      >
-                        Xem
-                      </button>
-                    </div>
+                        <div className="flex items-center justify-between p-4 rounded-xl border border-zinc-200 dark:border-zinc-808 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition border border-zinc-200 dark:border-zinc-800">
+                          <div className="flex items-center gap-3">
+                            <Keyboard className="w-5 h-5 text-orange-500" />
+                            <span className="font-medium text-sm">
+                              Phím Tắt & Cẩm Nang
+                            </span>
+                          </div>
+                          <button
+                            onClick={() => {
+                              setShowSettingsModal(false);
+                              setShowShortcutsModal(true);
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-orange-500 text-zinc-950 text-xs font-black shadow-xs hover:bg-orange-600 transition cursor-pointer"
+                          >
+                            Xem
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   <div className="space-y-4 flex flex-col gap-2 pt-4 border-t border-zinc-100 dark:border-zinc-800">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-500">
                       Đồng bộ dữ liệu
                     </h4>
-                    <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition flex items-center justify-between">
-                      <div className="flex items-center gap-3 text-left">
-                        <span className="text-xl shrink-0 select-none">🔔</span>
-                        <div className="flex flex-col">
-                          <span className="font-semibold text-sm">
-                            Nhắc Nhở Học Tập
-                          </span>
-                          <span className="text-[10px] opacity-60 leading-normal">
-                            Đẩy thông báo trình duyệt hàng ngày
-                          </span>
+                    {/* LEGACY FEATURES - HIDDEN BY USER REQUEST */}
+                    {false && (
+                      <>
+                        <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition flex items-center justify-between">
+                          <div className="flex items-center gap-3 text-left">
+                            <span className="text-xl shrink-0 select-none">🔔</span>
+                            <div className="flex flex-col">
+                              <span className="font-semibold text-sm">
+                                Nhắc Nhở Học Tập
+                              </span>
+                              <span className="text-[10px] opacity-60 leading-normal">
+                                Đẩy thông báo trình duyệt hàng ngày
+                              </span>
+                            </div>
+                          </div>
+                          <button
+                            onClick={toggleNotifReminder}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold shadow-xs transition cursor-pointer shrink-0 ${
+                              notifReminder
+                                ? "bg-orange-500 hover:bg-orange-600 text-black font-extrabold"
+                                : "bg-zinc-200 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-300 dark:hover:bg-zinc-650"
+                            }`}
+                          >
+                            {notifReminder ? "Đang Bật" : "Tắt"}
+                          </button>
                         </div>
-                      </div>
-                      <button
-                        onClick={toggleNotifReminder}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold shadow-xs transition cursor-pointer shrink-0 ${
-                          notifReminder
-                            ? "bg-orange-500 hover:bg-orange-600 text-black font-extrabold"
-                            : "bg-zinc-200 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-300 dark:hover:bg-zinc-650"
-                        }`}
-                      >
-                        {notifReminder ? "Đang Bật" : "Tắt"}
-                      </button>
-                    </div>
+                        <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-805 hover:bg-zinc-50/80 dark:hover:bg-zinc-800/30 transition flex flex-col gap-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-3">
+                              <RefreshCw
+                                className={`w-5 h-5 ${isSyncing ? "animate-spin text-orange-500" : "text-zinc-400"}`}
+                              />
+                              <div className="flex flex-col">
+                                <span className="font-bold text-sm text-zinc-900 dark:text-zinc-100">
+                                  Cưỡng Bức Đồng Bộ
+                                </span>
+                                <span className="text-[10px] text-zinc-500 dark:text-zinc-400 font-mono">
+                                  FORCE RESET FIREBASE
+                                </span>
+                              </div>
+                            </div>
+                            <button
+                              onClick={() => {
+                                setShowSettingsModal(false);
+                                setShowSyncConfirm(true);
+                              }}
+                              disabled={isSyncing}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 shrink-0 ${
+                                syncSuccess
+                                  ? "bg-emerald-500 text-white"
+                                  : isSyncing
+                                    ? "bg-zinc-100 dark:bg-zinc-800 text-zinc-400 cursor-not-allowed"
+                                    : "bg-orange-500 text-zinc-950 hover:bg-orange-600 cursor-pointer"
+                              }`}
+                            >
+                              {syncSuccess ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5" />
+                                  Xong
+                                </>
+                              ) : isSyncing ? (
+                                "Đang nạp..."
+                              ) : (
+                                "Đồng Bộ"
+                              )}
+                            </button>
+                          </div>
+                          <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed md:leading-normal">
+                            Nếu ngài bị lệch tiến trình học, điểm số, streak, hoặc
+                            thẻ X hiển thị 0 so với thiết bị khác, nút này sẽ reload
+                            trực tiếp từ Firebase Firestore về để đồng nhất 100%.
+                          </p>
+                        </div>
+                      </>
+                    )}
+
                     <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-805 hover:bg-zinc-50/80 dark:hover:bg-zinc-800/30 transition flex flex-col gap-3">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-3">
-                          <RefreshCw
-                            className={`w-5 h-5 ${isSyncing ? "animate-spin text-orange-500" : "text-zinc-400"}`}
-                          />
+                          <CloudUpload className="w-5 h-5 text-blue-500" />
                           <div className="flex flex-col">
                             <span className="font-bold text-sm text-zinc-900 dark:text-zinc-100">
-                              Cưỡng Bức Đồng Bộ
+                              Đồng Bộ Tiến Trình Học
                             </span>
                             <span className="text-[10px] text-zinc-500 dark:text-zinc-400 font-mono">
-                              FORCE RESET FIREBASE
+                              SMART SYNC PROGRESS
                             </span>
                           </div>
                         </div>
-                        <button
-                          onClick={() => {
-                            setShowSettingsModal(false);
-                            setShowSyncConfirm(true);
-                          }}
-                          disabled={isSyncing}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 shrink-0 ${
-                            syncSuccess
-                              ? "bg-emerald-500 text-white"
-                              : isSyncing
-                                ? "bg-zinc-100 dark:bg-zinc-800 text-zinc-400 cursor-not-allowed"
-                                : "bg-orange-500 text-zinc-950 hover:bg-orange-600 cursor-pointer"
-                          }`}
-                        >
-                          {syncSuccess ? (
-                            <>
-                              <Check className="w-3.5 h-3.5" />
-                              Xong
-                            </>
-                          ) : isSyncing ? (
-                            "Đang nạp..."
-                          ) : (
-                            "Đồng Bộ"
-                          )}
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => {
+                              toast.promise(VibeProgressSyncManager.syncAllSmart(user?.id || "guest", (msg) => toast.loading(msg, { id: "sync-progress-st" })), {
+                                loading: "Đang Push dữ liệu...",
+                                success: (res) => {
+                                  toast.dismiss("sync-progress-st");
+                                  return `Đã đẩy lên mây an toàn!`;
+                                },
+                                error: (e) => {
+                                  toast.dismiss("sync-progress-st");
+                                  return "Lỗi: " + e.message;
+                                }
+                              });
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-blue-500 text-white hover:bg-blue-600 text-xs font-bold transition cursor-pointer"
+                          >
+                            Push (Đẩy)
+                          </button>
+                          <button
+                            onClick={async () => {
+                              if (confirm("Chức năng này sẽ GHI ĐÈ tiến trình học trên máy này bằng dữ liệu trên mây. Bạn có chắc chắn?")) {
+                                toast.promise(VibeProgressSyncManager.forcePullAll(user?.id || "guest"), {
+                                  loading: "Đang Pull dữ liệu...",
+                                  success: (count) => `Đã ghi đè ${count} bộ bài từ mây.`,
+                                  error: "Lỗi đồng bộ Pull"
+                                });
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-orange-500 text-zinc-950 hover:bg-orange-600 text-xs font-bold transition cursor-pointer"
+                          >
+                            Pull (Kéo)
+                          </button>
+                        </div>
                       </div>
                       <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed md:leading-normal">
-                        Nếu ngài bị lệch tiến trình học, điểm số, streak, hoặc
-                        thẻ X hiển thị 0 so với thiết bị khác, nút này sẽ reload
-                        trực tiếp từ Firebase Firestore về để đồng nhất 100%.
+                        Sử dụng <strong>Push</strong> để đẩy thẻ đang học dở (ví dụ: đang học thẻ 450) lên mây. Sử dụng <strong>Pull</strong> nếu muốn kéo tiến trình từ máy khác về máy này (Ghi đè).
                       </p>
                     </div>
                   </div>

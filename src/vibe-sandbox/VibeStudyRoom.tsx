@@ -49,6 +49,7 @@ import {
   CheckCheck,
   FileText,
   BookOpen,
+  CloudUpload,
 } from "lucide-react";
 import { DiffViewer } from "../components/DiffViewer";
 import {
@@ -153,6 +154,7 @@ export function detectLanguage(text: string): {
 }
 
 import remarkBreaks from "remark-breaks";
+import { VibeProgressSyncManager } from "./sync/VibeProgressSyncManager";
 
 const ParsedTextContent = ({ text }: { text: string }) => {
   if (!text) return <span className="opacity-50">Chưa có nội dung</span>;
@@ -807,6 +809,7 @@ export default function VibeStudyRoom() {
       if (deck) {
         const progressKey = `study_progress_${user?.id || "guest"}_${deck.id}`;
         localStorage.setItem(progressKey, "0");
+        VibeProgressSyncManager.markLocalUpdate(user?.id || "guest", deck.id);
         
         const storageKey = `weak_cards_${deck.id}`;
         const savedWeakIds = JSON.parse(localStorage.getItem(storageKey) || "[]");
@@ -1171,6 +1174,7 @@ export default function VibeStudyRoom() {
           timeSpent: sessionTimeSpent,
           history: sessionHistory
         }));
+        VibeProgressSyncManager.markLocalUpdate(user?.id || "guest", deck.id);
       } catch (e) {
         console.warn("Storage Quota Exceeded", e);
       }
@@ -1599,7 +1603,14 @@ export default function VibeStudyRoom() {
           }
         }
 
-        const oldMastery = currentCard.mastery;
+        const oldMastery = currentCard.mastery || 0;
+        let diff = 0;
+        if (remembered) {
+          diff = Math.min(100, oldMastery + 20) - oldMastery;
+        } else {
+          diff = Math.max(0, oldMastery - 20) - oldMastery;
+        }
+
         const targetDeckId = currentCard.originDeckId || deck?.id;
         if (targetDeckId) {
           store.updateCardMastery(targetDeckId, currentCard.id, remembered);
@@ -1613,33 +1624,26 @@ export default function VibeStudyRoom() {
             );
           }
         }
-        const newMastery = currentCard.mastery; // Since updateCardMastery updates the object reference in memory
-        const diff = newMastery - oldMastery;
+        
+        // Update local object to reflect new mastery for subsequent reviews in the same session
+        currentCard.mastery = oldMastery + diff;
+        
         setSessionMasteryGained((prev) => prev + diff);
 
         setSessionHistory((prev) => {
-          const existingIdx = prev.findIndex((item) => item.cardId === currentCard.id);
           const newStatus = remembered ? "correct" : "incorrect";
           const next = [...prev];
           
-          if (existingIdx !== -1) {
-              next[existingIdx] = {
-                  ...next[existingIdx],
-                  status: newStatus,
-                  masteryChange: diff,
-              };
-          } else {
-              next.push({
-                  cardId: currentCard.id,
-                  cardIndex: prev.length + 1,
-                  front: currentCard.front,
-                  status: newStatus,
-                  masteryChange: diff,
-                  cumulativeCorrect: 0,
-                  cumulativeStudied: 0,
-                  accuracy: 0,
-              });
-          }
+          next.push({
+              cardId: currentCard.id,
+              cardIndex: prev.length + 1,
+              front: currentCard.front,
+              status: newStatus,
+              masteryChange: diff,
+              cumulativeCorrect: 0,
+              cumulativeStudied: 0,
+              accuracy: 0,
+          });
           
           let runningCorrect = 0;
           return next.map((item, idx) => {
@@ -2070,27 +2074,18 @@ export default function VibeStudyRoom() {
     setTimeout(() => setShowRemindToast(false), 2000);
 
     setSessionHistory((prev) => {
-        const existingIdx = prev.findIndex(item => item.cardId === currentCard.id);
         const next = [...prev];
         
-        if (existingIdx !== -1) {
-            next[existingIdx] = {
-                ...next[existingIdx],
-                status: "skipped",
-                masteryChange: 0,
-            };
-        } else {
-            next.push({
-                cardId: currentCard.id,
-                cardIndex: prev.length + 1,
-                front: currentCard.front,
-                status: "skipped",
-                masteryChange: 0,
-                cumulativeCorrect: 0,
-                cumulativeStudied: 0,
-                accuracy: 0,
-            });
-        }
+        next.push({
+            cardId: currentCard.id,
+            cardIndex: prev.length + 1,
+            front: currentCard.front,
+            status: "skipped",
+            masteryChange: 0,
+            cumulativeCorrect: 0,
+            cumulativeStudied: 0,
+            accuracy: 0,
+        });
         
         let runningCorrect = 0;
         return next.map((item, idx) => {
@@ -2640,6 +2635,19 @@ export default function VibeStudyRoom() {
                   Ôn tập lại từ đầu (Review All)
                 </button>
                 <button
+                  onClick={() => {
+                    toast.promise(VibeProgressSyncManager.pushProgressToCloud(user?.id || "guest", deck.id), {
+                      loading: "Đang đẩy tiến trình lên mây...",
+                      success: (res) => res ? "Đã lưu an toàn!" : "Không có dữ liệu mới để lưu",
+                      error: "Lỗi đồng bộ"
+                    });
+                  }}
+                  className="w-full px-5 py-3.5 rounded-xl bg-blue-500 text-white font-bold hover:bg-blue-600 transition shadow-lg flex items-center justify-center gap-2 text-sm border-none cursor-pointer"
+                >
+                  <CloudUpload className="w-4 h-4" />
+                  Đồng bộ tiến trình (Push)
+                </button>
+                <button
                   onClick={handleBack}
                   className="w-full px-5 py-3.5 rounded-xl bg-orange-500 text-black font-bold hover:bg-orange-600 transition shadow-lg flex items-center justify-center gap-2 text-sm border-none cursor-pointer"
                 >
@@ -2795,10 +2803,8 @@ export default function VibeStudyRoom() {
                   Thẻ Bạn Cần Ôn Tập Lại (Điểm Yếu)
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 max-h-48 overflow-y-auto pr-2 custom-scrollbar">
-                  {sessionHistory.filter((item) => item.status === "incorrect")
-                    .length > 0 ? (
-                    sessionHistory
-                      .filter((item) => item.status === "incorrect")
+                  {Array.from(new Map(sessionHistory.filter(item => item.status === "incorrect").map(item => [item.cardId, item])).values()).length > 0 ? (
+                    Array.from(new Map(sessionHistory.filter(item => item.status === "incorrect").map(item => [item.cardId, item])).values())
                       .map((item, idx) => (
                         <div
                           key={idx}

@@ -266,7 +266,7 @@ let lastConfigFetchTime = 0;
 
 async function refreshApiToggles() {
   const now = Date.now();
-  if (now - lastConfigFetchTime < 10000) return; // cache 10 seconds
+  if (now - lastConfigFetchTime < 3600000) return; // cache 1 hour
   lastConfigFetchTime = now;
   try {
     if (admin.apps.length > 0) {
@@ -2899,7 +2899,7 @@ ${reminderSuffix}`;
    
    async function refreshSystemLinks() {
      const now = Date.now();
-     if (now - lastSystemLinksFetchTime < 15000) return;
+     if (now - lastSystemLinksFetchTime < 3600000) return; // cache 1 hour
      lastSystemLinksFetchTime = now;
      try {
        if (admin.apps.length > 0) {
@@ -2955,7 +2955,7 @@ ${reminderSuffix}`;
    
    async function refreshAIPrompts() {
      const now = Date.now();
-     if (now - lastAIPromptsFetchTime < 15000) return;
+     if (now - lastAIPromptsFetchTime < 3600000) return; // cache 1 hour
      lastAIPromptsFetchTime = now;
      try {
        if (admin.apps.length > 0) {
@@ -3896,6 +3896,92 @@ ${jsonText}`;
       return res.json({ success: true, message: "AI Lock released successfully." });
     } catch (err: any) {
       return res.status(500).json({ error: true, message: err.message });
+    }
+  });
+
+  // --- BYOK ENCRYPTION ENDPOINTS ---
+  app.post("/api/user/keys/cerebras/save", express.json(), async (req, res) => {
+    try {
+      const authHeader = req.headers["authorization"];
+      if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+      const idToken = authHeader.substring(7);
+      const decoded = decodeFirebaseToken(idToken);
+      if (!decoded || !decoded.user_id) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+      const userId = decoded.user_id;
+      const { key } = req.body;
+      if (!key) return res.status(400).json({ error: "Missing key" });
+
+      const crypto = require('crypto');
+      const ENCRYPTION_KEY = crypto.createHash('sha256').update(process.env.VITE_ADMIN_KEY || "henosis_default_secret_key").digest();
+      const iv = crypto.randomBytes(16);
+      const cipher = crypto.createCipheriv('aes-256-cbc', ENCRYPTION_KEY, iv);
+      let encrypted = cipher.update(key, 'utf8', 'hex');
+      encrypted += cipher.final('hex');
+      const finalPayload = iv.toString('hex') + ':' + encrypted;
+
+      if (admin.apps.length > 0) {
+        const db = admin.firestore();
+        await db.collection("users").doc(userId).collection("private").doc("secrets").set({
+          cerebrasKey: finalPayload,
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+        return res.json({ success: true, message: "API Key encrypted and saved securely." });
+      } else {
+        return res.status(500).json({ error: "Firestore not initialized" });
+      }
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/user/keys/cerebras", async (req, res) => {
+    try {
+      const authHeader = req.headers["authorization"];
+      if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+      const idToken = authHeader.substring(7);
+      const decoded = decodeFirebaseToken(idToken);
+      if (!decoded || !decoded.user_id) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+      const userId = decoded.user_id;
+
+      if (admin.apps.length > 0) {
+        const db = admin.firestore();
+        const doc = await db.collection("users").doc(userId).collection("private").doc("secrets").get();
+        if (!doc.exists || !doc.data()?.cerebrasKey) {
+          return res.json({ success: true, hasKey: false });
+        }
+
+        const payload = doc.data()!.cerebrasKey;
+        const textParts = payload.split(':');
+        if (textParts.length !== 2) {
+           return res.json({ success: true, hasKey: false });
+        }
+        
+        try {
+          const iv = Buffer.from(textParts[0], 'hex');
+          const encryptedText = Buffer.from(textParts[1], 'hex');
+          const crypto = require('crypto');
+          const ENCRYPTION_KEY = crypto.createHash('sha256').update(process.env.VITE_ADMIN_KEY || "henosis_default_secret_key").digest();
+          const decipher = crypto.createDecipheriv('aes-256-cbc', ENCRYPTION_KEY, iv);
+          let decrypted = decipher.update(encryptedText);
+          decrypted = Buffer.concat([decrypted, decipher.final()]);
+
+          return res.json({ success: true, hasKey: true, key: decrypted.toString() });
+        } catch (decErr) {
+          console.error("Failed to decrypt BYOK key:", decErr);
+          return res.json({ success: true, hasKey: false });
+        }
+      }
+      return res.json({ success: true, hasKey: false });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
     }
   });
 

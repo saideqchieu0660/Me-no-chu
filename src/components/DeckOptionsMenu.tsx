@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { MoreVertical, Pin, PinOff, Edit3, Share2, DownloadCloud, FileJson, Layers, Check, Save } from 'lucide-react';
+import { MoreVertical, Pin, PinOff, Edit3, Share2, DownloadCloud, FileJson, Layers, Check, Save, CloudUpload } from 'lucide-react';
 import { toast } from 'sonner';
 import { Deck, store } from '../lib/store';
 import { downloadCourseForOffline, getAllOfflineDecks } from '../utils/offlineDb';
 import { isFeatureEnabled } from '../features.config';
 import { set } from 'idb-keyval';
+import { VibeProgressSyncManager } from '../vibe-sandbox/sync/VibeProgressSyncManager';
 
 export const DeckOptionsMenu = ({ 
   deck, 
@@ -223,6 +224,22 @@ export const DeckOptionsMenu = ({
             )}
 
             <button
+              onClick={async (e) => {
+                e.preventDefault(); e.stopPropagation(); setShowDeckMenu(false);
+                if (!currentUser) { toast.error("Vui lòng đăng nhập."); return; }
+                toast.promise(VibeProgressSyncManager.pushProgressToCloud(currentUser.id, deck.id), {
+                  loading: "Đang lưu tiến trình lên mây...",
+                  success: (res) => res ? "Đã lưu an toàn!" : "Không có tiến trình nào mới.",
+                  error: "Lỗi khi đồng bộ"
+                });
+              }}
+              className="w-full flex items-center gap-3 px-4 py-3 text-sm text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/50 text-blue-600 transition-colors cursor-pointer"
+            >
+              <CloudUpload className="w-4 h-4" />
+              Lưu tiến trình lên mây
+            </button>
+
+            <button
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -251,6 +268,13 @@ export const DeckOptionsMenu = ({
 
             <div className="w-full h-px bg-zinc-200 dark:bg-zinc-800 my-1"></div><button onClick={handleBackup} className="w-full flex items-center gap-3 px-4 py-3 text-sm text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/50 text-purple-600 dark:text-purple-400 transition-colors cursor-pointer"><Save className="w-4 h-4" /> Lưu snapshot Thẻ X</button>
 
+            <button
+                onClick={(e) => { e.preventDefault(); e.stopPropagation(); setShowDeckMenu(false); handleDownloadJson(true); }}
+              className="w-full flex items-center gap-3 px-4 py-3 text-sm text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/50 text-orange-600 transition-colors cursor-pointer"
+            >
+              <FileJson className="w-4 h-4" />
+              Tải JSON thẻ X
+            </button>
             <button
                 onClick={(e) => { e.preventDefault(); e.stopPropagation(); setShowDeckMenu(false); handleDownloadJson(false); }}
               className="w-full flex items-center gap-3 px-4 py-3 text-sm text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/50 text-purple-600 transition-colors cursor-pointer"
